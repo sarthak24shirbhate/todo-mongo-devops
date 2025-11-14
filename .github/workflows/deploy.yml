@@ -1,0 +1,46 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+      - name: Run tests
+        working-directory: app
+        run: npm test
+      - name: Archive app
+        run: tar -czf app.tar.gz -C app .
+      - name: Deploy to EC2
+        uses: appleboy/scp-action@v0.1.9
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          source: "app.tar.gz"
+          target: "/home/ec2-user/"
+      - name: SSH and restart container
+        uses: appleboy/ssh-action@v0.1.6
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /home/ec2-user
+            tar -xzf app.tar.gz -C app
+            cd app
+            docker build -t todo-api:latest .
+            docker network create todonet || true
+            docker rm -f todo-api || true
+            docker run -d --name todo-api --network todonet -p 3000:3000 -e MONGO_URI="mongodb://mongo:27017/tododb" todo-api:latest
